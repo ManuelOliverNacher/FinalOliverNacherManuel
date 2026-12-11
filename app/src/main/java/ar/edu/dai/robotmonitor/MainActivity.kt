@@ -12,25 +12,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ar.edu.dai.robotmonitor.data.RobotRepository
-import ar.edu.dai.robotmonitor.local.RobotDatabase
-import ar.edu.dai.robotmonitor.mock.MockSettings
-import ar.edu.dai.robotmonitor.remote.ApiClient
 
 class MainActivity : ComponentActivity() {
-    private val viewModel: RobotViewModel by viewModels {
-        object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                val client = ApiClient(MockSettings(applicationContext))
-                val repo = RobotRepository(client, RobotDatabase.get(applicationContext).robotDao())
-                return RobotViewModel(repo) as T
-            }
-        }
-    }
+    private val viewModel: RobotViewModel by viewModels { RobotViewModelFactory(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
