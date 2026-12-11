@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.flow.Flow
 
@@ -23,6 +25,10 @@ data class RobotEntity(
     val updatedAt: Long
 )
 
+/** Marca de la última sincronización EXITOSA (fila única, id = 1). Un fallo nunca la modifica. */
+@Entity(tableName = "sync_meta")
+data class SyncMeta(@PrimaryKey val id: Int = 1, val lastSuccessAt: Long)
+
 @Dao
 abstract class RobotDao {
     @Query("SELECT * FROM robots ORDER BY id")
@@ -34,15 +40,31 @@ abstract class RobotDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertarTodos(robots: List<RobotEntity>)
 
-    /** Reemplazo atómico: si algo falla, se conserva la última flota válida. */
+    @Query("SELECT lastSuccessAt FROM sync_meta WHERE id = 1")
+    abstract fun observarUltimaSync(): Flow<Long?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun guardarSync(meta: SyncMeta)
+
+    /**
+     * Reemplazo atómico: flota + marca de sincronización en UNA transacción.
+     * Si algo falla se conservan la última flota válida y la última marca válida.
+     */
     @Transaction
-    open suspend fun reemplazarFlota(robots: List<RobotEntity>) {
+    open suspend fun reemplazarFlota(robots: List<RobotEntity>, syncAt: Long) {
         eliminarTodos()
         insertarTodos(robots)
+        guardarSync(SyncMeta(1, syncAt))
     }
 }
 
-@Database(entities = [RobotEntity::class], version = 1, exportSchema = false)
+private val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `sync_meta` (`id` INTEGER NOT NULL, `lastSuccessAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+    }
+}
+
+@Database(entities = [RobotEntity::class, SyncMeta::class], version = 2, exportSchema = false)
 abstract class RobotDatabase : RoomDatabase() {
     abstract fun robotDao(): RobotDao
 
@@ -50,7 +72,9 @@ abstract class RobotDatabase : RoomDatabase() {
         @Volatile private var instance: RobotDatabase? = null
         fun get(context: Context): RobotDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext,
-                RobotDatabase::class.java, "robots.db").build().also { instance = it }
+                RobotDatabase::class.java, "robots.db")
+                .addMigrations(MIGRATION_1_2) // conserva la flota guardada al actualizar la app
+                .build().also { instance = it }
         }
     }
 }

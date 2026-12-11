@@ -22,12 +22,15 @@ class RobotRepository(private val client: ApiClient, private val dao: RobotDao) 
     /** Room es la fuente de verdad observable. */
     val robots: Flow<List<RobotEntity>> = dao.observarTodos()
 
+    /** Epoch ms de la última sincronización exitosa, o null si nunca hubo una. Persistente. */
+    val lastSync: Flow<Long?> = dao.observarUltimaSync()
+
     /** Reemplaza la flota de forma atómica sólo si la consulta fue exitosa. */
     suspend fun refresh(): Result<Unit> = runCatchingSuspend {
         val fleet = client.api.obtenerRobots().map {
             RobotEntity(it.id, it.name, it.sector, it.battery, it.status, it.updatedAt)
         }
-        dao.reemplazarFlota(fleet)
+        dao.reemplazarFlota(fleet, System.currentTimeMillis())
     }
 
     /** Un único intento: nunca se reintenta automáticamente. */

@@ -107,9 +107,21 @@ fun RobotScreen(
 private fun fleetMessage(s: UiState): String = when (s.fleet) {
     FleetStatus.LOADING -> "Cargando flota..."
     FleetStatus.EMPTY_CONFIRMED -> "Flota vacía confirmada por el servidor"
-    FleetStatus.ERROR_NO_DATA -> "Error sin datos almacenados: ${s.error}"
-    FleetStatus.ERROR_WITH_DATA -> "Error de actualización (${s.error}). Se muestran los últimos datos almacenados."
+    FleetStatus.ERROR_NO_DATA -> "Error sin datos almacenados: ${s.error}" + when (val ago = s.lastSyncAgeSeconds) {
+        null -> ". Nunca se sincronizó con el servidor: se desconoce el estado de la flota."
+        else -> ". Hace ${ago(ago)} el servidor confirmó una flota vacía; hoy no se pudo actualizar, " +
+            "por lo que se desconoce si sigue vacía."
+    }
+    FleetStatus.ERROR_WITH_DATA -> "Error de actualización (${s.error}). Se muestran los últimos datos almacenados" +
+        (s.lastSyncAgeSeconds?.let { " (última sincronización exitosa hace ${ago(it)})" } ?: "") + "."
     FleetStatus.READY -> "Flota actualizada"
+}
+
+private fun ago(seconds: Long): String = when {
+    seconds < 60 -> "${seconds} s"
+    seconds < 3600 -> "${seconds / 60} min"
+    seconds < 86_400 -> "${seconds / 3600} h"
+    else -> "${seconds / 86_400} d"
 }
 
 @Composable

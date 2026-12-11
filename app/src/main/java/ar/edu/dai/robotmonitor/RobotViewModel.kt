@@ -1,5 +1,6 @@
 package ar.edu.dai.robotmonitor
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ar.edu.dai.robotmonitor.data.OperationOutcome
@@ -39,6 +40,8 @@ data class UiState(
     val refreshing: Boolean = true,
     val error: String? = null,
     val totalStored: Int = 0,
+    /** Segundos desde la última sincronización exitosa (persistente), o null si nunca hubo una. */
+    val lastSyncAgeSeconds: Long? = null,
     val robots: List<RobotUi> = emptyList(),
     val filter: RobotFilter = RobotFilter.ALL,
     val search: String = "",
@@ -52,11 +55,14 @@ private data class OperatorState(val loading: Boolean = false, val message: Stri
 
 class RobotViewModel(
     private val repo: RobotRepository,
+    private val handle: SavedStateHandle,
     private val now: () -> Long = System::currentTimeMillis
 ) : ViewModel() {
 
-    private val filter = MutableStateFlow(RobotFilter.ALL)
-    private val search = MutableStateFlow("")
+    // Filtro y búsqueda en SavedStateHandle: sobreviven a la rotación Y a la muerte del proceso.
+    private val filter = handle.getStateFlow(KEY_FILTER, RobotFilter.ALL.name)
+        .map { name -> RobotFilter.entries.firstOrNull { it.name == name } ?: RobotFilter.ALL }
+    private val search = handle.getStateFlow(KEY_SEARCH, "")
     private val refresh = MutableStateFlow(Refresh(running = true))
     private val ops = MutableStateFlow<Map<String, OpState>>(emptyMap())
     private val notice = MutableStateFlow<String?>(null)
@@ -69,7 +75,9 @@ class RobotViewModel(
     // Se emite mientras haya un colector activo (5 s de gracia para rotación); luego se detiene.
     private val clock = flow { while (true) { emit(now()); delay(1000) } }
 
-    private val data = combine(stored, refresh, ops, clock) { list, r, o, t -> Data(list, r, o, t) }
+    private val lastSync: StateFlow<Long?> = repo.lastSync.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val data = combine(stored, refresh, ops, clock, lastSync) { list, r, o, t, ls -> Data(list, r, o, t, ls) }
     private val controls = combine(filter, search, notice, operator) { f, s, n, op -> Controls(f, s, n, op) }
 
     val state: StateFlow<UiState> = combine(data, controls) { d, c -> build(d, c) }
@@ -77,7 +85,7 @@ class RobotViewModel(
 
     init { refresh() } // Carga inicial única: el ViewModel sobrevive a rotaciones y recomposiciones.
 
-    private class Data(val list: List<RobotEntity>?, val r: Refresh, val ops: Map<String, OpState>, val t: Long)
+    private class Data(val list: List<RobotEntity>?, val r: Refresh, val ops: Map<String, OpState>, val t: Long, val lastSync: Long?)
     private class Controls(val f: RobotFilter, val s: String, val n: String?, val op: OperatorState)
 
     private fun build(d: Data, c: Controls): UiState {
@@ -102,12 +110,13 @@ class RobotViewModel(
                     OperationRules.isCritical(it), op,
                     OperationRules.blockReason(it, d.t, op is OpState.InProgress))
             }.toList()
-        return UiState(fleet, d.r.running, d.r.error, list?.size ?: 0, visible, c.f, c.s, c.n,
+        return UiState(fleet, d.r.running, d.r.error, list?.size ?: 0,
+            d.lastSync?.let { ((d.t - it) / 1000L).coerceAtLeast(0) }, visible, c.f, c.s, c.n,
             c.op.loading, c.op.message)
     }
 
-    fun setFilter(value: RobotFilter) { filter.value = value }
-    fun setSearch(value: String) { search.value = value }
+    fun setFilter(value: RobotFilter) { handle[KEY_FILTER] = value.name }
+    fun setSearch(value: String) { handle[KEY_SEARCH] = value }
     fun dismissNotice() { notice.value = null }
 
     fun refresh() {
@@ -126,6 +135,11 @@ class RobotViewModel(
         }
     }
     private var refreshing = false
+
+    private companion object {
+        const val KEY_FILTER = "filter"
+        const val KEY_SEARCH = "search"
+    }
 
     /** Valida de nuevo al procesar la acción: el botón deshabilitado no es la única barrera. */
     fun requestOperation(id: String) {
