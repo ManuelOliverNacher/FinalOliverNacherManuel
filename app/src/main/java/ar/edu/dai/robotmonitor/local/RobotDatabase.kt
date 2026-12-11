@@ -9,10 +9,10 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
+import androidx.room.Transaction
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.flow.Flow
 
-// Infraestructura disponible, todavía no integrada en la aplicación inicial.
 @Entity(tableName = "robots")
 data class RobotEntity(
     @PrimaryKey val id: String,
@@ -24,15 +24,22 @@ data class RobotEntity(
 )
 
 @Dao
-interface RobotDao {
+abstract class RobotDao {
     @Query("SELECT * FROM robots ORDER BY id")
-    fun observarTodos(): Flow<List<RobotEntity>>
+    abstract fun observarTodos(): Flow<List<RobotEntity>>
 
     @Query("DELETE FROM robots")
-    suspend fun eliminarTodos()
+    abstract suspend fun eliminarTodos()
 
-    @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertarTodos(robots: List<RobotEntity>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertarTodos(robots: List<RobotEntity>)
+
+    /** Reemplazo atómico: si algo falla, se conserva la última flota válida. */
+    @Transaction
+    open suspend fun reemplazarFlota(robots: List<RobotEntity>) {
+        eliminarTodos()
+        insertarTodos(robots)
+    }
 }
 
 @Database(entities = [RobotEntity::class], version = 1, exportSchema = false)
