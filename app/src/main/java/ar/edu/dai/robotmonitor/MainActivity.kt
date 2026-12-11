@@ -36,7 +36,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF174C72))) {
-                val state by viewModel.state.collectAsStateWithLifecycle()
+                // Lifecycle explícito: con compose-ui 1.6.8 + lifecycle-runtime-compose 2.8.3 (versiones fijadas),
+                // el LocalLifecycleOwner implícito falla en Release (R8).
+                val state by viewModel.state.collectAsStateWithLifecycle(lifecycle = lifecycle)
                 RobotScreen(
                     state,
                     onRefresh = viewModel::refresh,
